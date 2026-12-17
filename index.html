@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AudioMix Studio</title>
+<style>
+  :root{
+    --bg:#14161a; --panel:#1d2026; --panel2:#242830; --txt:#e6e8ec;
+    --muted:#8b93a1; --accent:#4f8cff; --playhead:#ff5d5d;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif;display:flex;flex-direction:column}
+
+  header{
+    display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--panel);
+    border-bottom:1px solid #2c313a;flex-wrap:wrap;
+  }
+  header h1{font-size:15px;margin:0 12px 0 0;color:var(--accent);white-space:nowrap}
+  button, select{
+    background:var(--panel2);color:var(--txt);border:1px solid #353b46;border-radius:6px;
+    padding:6px 10px;cursor:pointer;font-size:13px;
+  }
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  #time{font-variant-numeric:tabular-nums;background:#0f1114;border:1px solid #353b46;border-radius:6px;padding:6px 10px;min-width:110px;text-align:center}
+  .spacer{flex:1}
+
+  #wrap{flex:1;overflow:auto;position:relative}
+  #content{position:relative;min-width:100%}
+  .row{display:flex;border-bottom:1px solid #262b33;height:92px}
+  .row.rulerRow{height:30px;background:var(--panel);position:sticky;top:0;z-index:5}
+  .thead{
+    width:220px;min-width:220px;position:sticky;left:0;z-index:4;background:var(--panel);
+    border-right:1px solid #2c313a;padding:8px;display:flex;flex-direction:column;gap:5px;
+  }
+  .row.rulerRow .thead{padding:4px 8px;justify-content:center;color:var(--muted);font-size:12px}
+  .tname{font-weight:600;cursor:text;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tctrl{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+  .tctrl input[type=range]{width:60px;accent-color:var(--accent)}
+  .tctrl button{padding:2px 7px;font-size:11px}
+  .tctrl button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .lane{flex:1;position:relative;cursor:default}
+  .lane canvas{display:block}
+  .lane.drop{outline:2px dashed var(--accent);outline-offset:-4px}
+
+  #playhead{position:absolute;top:0;bottom:0;width:2px;background:var(--playhead);z-index:6;pointer-events:none}
+  #playhead::before{content:"";position:absolute;top:0;left:-5px;border:6px solid transparent;border-top-color:var(--playhead)}
+
+  #inspector{
+    position:fixed;right:12px;bottom:12px;width:250px;background:var(--panel);
+    border:1px solid #353b46;border-radius:10px;padding:10px;display:none;z-index:10;
+    box-shadow:0 8px 24px rgba(0,0,0,.4);
+  }
+  #inspector h3{margin:0 0 8px;font-size:13px;color:var(--accent)}
+  #inspector label{display:block;font-size:12px;color:var(--muted);margin-top:6px}
+  #inspector input{width:100%;background:#0f1114;border:1px solid #353b46;border-radius:6px;color:var(--txt);padding:4px 6px;margin-top:2px}
+  #inspector .ibtns{display:flex;gap:6px;margin-top:10px}
+  #inspector .ibtns button{flex:1}
+
+  #help{padding:10px 14px;color:var(--muted);font-size:12px;border-top:1px solid #2c313a;background:var(--panel)}
+  #empty{padding:40px;text-align:center;color:var(--muted)}
+  #empty b{color:var(--txt)}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🎚️ AudioMix Studio</h1>
+  <button id="bAdd" class="primary">＋ Ajouter des fichiers</button>
+  <button id="bPlay">▶︎ Lecture</button>
+  <button id="bStop">⏹ Stop</button>
+  <span id="time">0:00.0</span>
+  <button id="bZoomOut">➖ Zoom</button>
+  <button id="bZoomIn">➕ Zoom</button>
+  <span class="spacer"></span>
+  <button id="bExport">⬇️ Exporter le mix (WAV)</button>
+  <input type="file" id="fileInput" multiple accept="audio/*" hidden>
+</header>
+
+<div id="wrap">
+  <div id="content">
+    <div class="row rulerRow">
+      <div class="thead">Timeline</div>
+      <div class="lane"><canvas id="rulerCv"></canvas></div>
+    </div>
+    <div id="tracks"></div>
+    <div id="empty">Glissez-déposez vos fichiers audio ici, ou cliquez sur <b>＋ Ajouter des fichiers</b>.<br>
+      Glissez un bloc pour le déplacer • Clic dans la timeline = positionner la tête de lecture • <b>Espace</b> = lecture/pause • <b>S</b> = couper au curseur • <b>Suppr</b> = supprimer le bloc</div>
+    <div id="playhead"></div>
+  </div>
+</div>
+
+<div id="inspector">
+  <h3>Bloc sélectionné</h3>
+  <label>Nom<input id="iName"></label>
+  <label>Début sur la timeline (s)<input id="iStart" type="number" step="0.01" min="0"></label>
+  <label>Décalage dans le fichier (s)<input id="iOffset" type="number" step="0.01" min="0"></label>
+  <label>Durée (s)<input id="iDur" type="number" step="0.01" min="0.01"></label>
+  <div class="ibtns">
+    <button id="iSplit">✂️ Couper au curseur</button>
+    <button id="iDel">🗑 Supprimer</button>
+  </div>
+</div>
+
+<div id="help">
+  💡 <b>Isolation / suppression des voix par IA :</b> lancez le script <code>isolate.py</code> (Demucs, local et gratuit, voir README)
+  pour obtenir <code>vocals.wav</code> et <code>no_vocals.wav</code>, puis importez ces pistes ici pour les mixer, les déplacer ou les exporter.
+</div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const AC = new (window.AudioContext || window.webkitAudioContext)();
+
+const HEADER_W = 220;
+let pxPerSec = 80;
+let tracks = [];
+let selectedClip = null;
+let uid = 0;
+const nid = p => p + (++uid);
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ---------- Transport ---------- */
+const master = AC.createGain();
+const comp = AC.createDynamicsCompressor();
+master.connect(comp);
+comp.connect(AC.destination);
+
+let playhead = 0, playing = false, startCtxTime = 0, startOffset = 0;
+let liveSources = [];
+
+function anySolo(){ return tracks.some(t => t.soloed); }
+
+function newTrack(name){
+  const t = {
+    id: nid('t'), name: name || ('Piste ' + (tracks.length + 1)), clips: [],
+    gain: AC.createGain(), pan: AC.createStereoPanner(),
+    volume: 0.8, panVal: 0, muted: false, soloed: false,
+    color: `hsl(${(tracks.length * 67 + 210) % 360}, 65%, 62%)`
+  };
+  t.gain.connect(t.pan);
+  t.pan.connect(master);
+  applyGain(t);
+  tracks.push(t);
+  renderAll();
+  return t;
+}
+
+function applyGain(t){
+  const audible = !t.muted && (!anySolo() || t.soloed);
+  t.gain.gain.value = audible ? t.volume : 0;
+  t.pan.pan.value = t.panVal;
+}
+function applyAllGains(){ tracks.forEach(applyGain); }
+
+function trackOf(clip){ return tracks.find(t => t.clips.includes(clip)); }
+
+async function addFiles(files){
+  if(!files || !files.length) return;
+  for(const f of files){
+    try{
+      const ab = await f.arrayBuffer();
+      const buf = await AC.decodeAudioData(ab);
+      let t = tracks.find(t => t.clips.length === 0);
+      if(!t) t = newTrack(f.name.replace(/\.[^.]+$/, ''));
+      t.clips.push({ id: nid('c'), name: f.name, buffer: buf,
+        start: playhead, offset: 0, duration: buf.duration });
+    }catch(e){
+      alert('Impossible de décoder : ' + f.name);
+    }
+  }
+  renderAll();
+}
+
+/* ---------- Playback ---------- */
+function scheduleFrom(from, when){
+  const solo = anySolo();
+  for(const t of tracks){
+    if(t.muted || (solo && !t.soloed)) continue;
+    for(const c of t.clips){
+      const end = c.start + c.duration;
+      if(end <= from) continue;
+      const late = Math.max(0, from - c.start);
+      const s = AC.createBufferSource();
+      s.buffer = c.buffer;
+      s.connect(t.gain);
+      s.start(when + Math.max(0, c.start - from), c.offset + late, c.duration - late);
+      liveSources.push(s);
+    }
+  }
+}
+function stopSources(){
+  liveSources.forEach(s => { try{ s.stop(); }catch(e){} });
+  liveSources = [];
+}
+function play(){
+  if(playing) return;
+  AC.resume();
+  startCtxTime = AC.currentTime + 0.05;
+  startOffset = playhead;
+  playing = true;
+  scheduleFrom(startOffset, startCtxTime);
+  $('#bPlay').textContent = '⏸ Pause';
+}
+function pause(){
+  if(!playing) return;
+  playhead = startOffset + (AC.currentTime - startCtxTime);
+  playing = false;
+  stopSources();
+  $('#bPlay').textContent = '▶︎ Lecture';
+  updatePlayhead();
+}
+function stopAll(){
+  playing = false;
+  stopSources();
+  playhead = 0;
+  $('#bPlay').textContent = '▶︎ Lecture';
+  updatePlayhead();
+}
+
+function tick(){
+  if(playing){
+    playhead = startOffset + (AC.currentTime - startCtxTime);
+    const end = timelineEnd();
+    if(playhead >= end + 0.5){
+      playing = false; stopSources();
+      $('#bPlay').textContent = '▶︎ Lecture';
+    }
+    updatePlayhead();
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+function fmt(s){
+  s = Math.max(0, s);
+  const m = Math.floor(s / 60), r = s - m * 60;
+  return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1);
+}
+function updatePlayhead(){
+  $('#playhead').style.left = (HEADER_W + playhead * pxPerSec) + 'px';
+  $('#time').textContent = fmt(playhead);
+}
+
+/* ---------- Rendering ---------- */
+function timelineEnd(){
+  let end = 30;
+  tracks.forEach(t => t.clips.forEach(c => { end = Math.max(end, c.start + c.duration); }));
+  return end;
+}
+function timelineWidth(){ return Math.max(window.innerWidth - HEADER_W - 20, (timelineEnd() + 10) * pxPerSec); }
+
+function drawWave(ctx, clip, x0, y0, w, h, color){
+  const data = clip.buffer.getChannelData(0);
+  const sr = clip.buffer.sampleRate;
+  const from = Math.floor(clip.offset * sr);
+  const to = Math.min(data.length, Math.floor((clip.offset + clip.duration) * sr));
+  const per = Math.max(1, Math.floor((to - from) / w));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for(let px = 0; px < w; px++){
+    let mn = 1, mx = -1;
+    const s0 = from + px * per, s1 = Math.min(to, s0 + per);
+    for(let i = s0; i < s1; i += 2){ const v = data[i]; if(v < mn) mn = v; if(v > mx) mx = v; }
+    if(s1 <= s0){ mn = 0; mx = 0; }
+    const mid = y0 + h / 2;
+    ctx.moveTo(x0 + px + 0.5, mid + mn * h / 2);
+    ctx.lineTo(x0 + px + 0.5, mid + mx * h / 2 - 0.5);
+  }
+  ctx.stroke();
+}
+
+function drawAll(){
+  const W = timelineWidth();
+  $('#content').style.width = (HEADER_W + W) + 'px';
+
+  const rc = $('#rulerCv');
+  rc.width = W; rc.height = 30;
+  const rx = rc.getContext('2d');
+  rx.fillStyle = '#1d2026'; rx.fillRect(0, 0, W, 30);
+  rx.strokeStyle = '#353b46'; rx.fillStyle = '#8b93a1';
+  rx.font = '10px system-ui';
+  const step = pxPerSec > 140 ? 1 : pxPerSec > 60 ? 5 : 15;
+  for(let s = 0; s * pxPerSec < W; s += step){
+    const x = s * pxPerSec;
+    rx.beginPath(); rx.moveTo(x + 0.5, 18); rx.lineTo(x + 0.5, 30); rx.stroke();
+    rx.fillText(fmt(s), x + 3, 11);
+  }
+
+  document.querySelectorAll('.lane canvas[data-track]').forEach(cv => {
+    const t = tracks.find(t => t.id === cv.dataset.track);
+    cv.width = W; cv.height = 92;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#171a1f';
+    ctx.fillRect(0, 0, W, 92);
+    ctx.strokeStyle = '#2c313a';
+    ctx.beginPath(); ctx.moveTo(0, 91.5); ctx.lineTo(W, 91.5); ctx.stroke();
+    for(const c of t.clips){
+      const x = c.start * pxPerSec;
+      const w = Math.max(3, c.duration * pxPerSec);
+      const sel = c === selectedClip;
+      ctx.fillStyle = sel ? t.color : t.color.replace('62%', '30%');
+      ctx.strokeStyle = sel ? '#fff' : t.color;
+      ctx.beginPath();
+      if(ctx.roundRect) ctx.roundRect(x + 0.5, 6, w, 80, 5); else ctx.rect(x + 0.5, 6, w, 80);
+      ctx.fill(); ctx.stroke();
+      ctx.save();
+      ctx.beginPath();
+      if(ctx.roundRect) ctx.roundRect(x + 1.5, 6, w - 1, 80, 5); else ctx.rect(x + 1.5, 6, w - 1, 80);
+      ctx.clip();
+      drawWave(ctx, c, x + 1, 6, w - 2, 80, sel ? '#ffffff' : t.color);
+      ctx.restore();
+      if(w > 40){
+        ctx.fillStyle = '#fff';
+        ctx.font = '11px system-ui';
+        ctx.fillText(c.name.slice(0, Math.floor(w / 7)), x + 6, 19);
+      }
+    }
+  });
+  updatePlayhead();
+}
+
+function renderAll(){
+  $('#empty').style.display = tracks.length ? 'none' : 'block';
+  const root = $('#tracks');
+  root.innerHTML = '';
+  for(const t of tracks){
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = `
+      <div class="thead" style="border-left:6px solid ${t.color}">
+        <div class="tname" title="Cliquer pour renommer">${esc(t.name)}</div>
+        <div class="tctrl">
+          <label>Vol <input type="range" class="rVol" min="0" max="1" step="0.01" value="${t.volume}"></label>
+          <label>Pan <input type="range" class="rPan" min="-1" max="1" step="0.1" value="${t.panVal}"></label>
+        </div>
+        <div class="tctrl">
+          <button class="bM ${t.muted ? 'on' : ''}" title="Muet">M</button>
+          <button class="bS ${t.soloed ? 'on' : ''}" title="Solo">S</button>
+          <button class="bX" title="Supprimer la piste">🗑</button>
+        </div>
+      </div>
+      <div class="lane"><canvas data-track="${t.id}"></canvas></div>`;
+    row.querySelector('.tname').addEventListener('click', e => {
+      const n = prompt('Nom de la piste :', t.name);
+      if(n !== null){ t.name = n || t.name; renderAll(); }
+    });
+    row.querySelector('.rVol').addEventListener('input', e => { t.volume = +e.target.value; applyGain(t); });
+    row.querySelector('.rPan').addEventListener('input', e => { t.panVal = +e.target.value; applyGain(t); });
+    row.querySelector('.bM').addEventListener('click', () => { t.muted = !t.muted; applyAllGains(); renderAll(); });
+    row.querySelector('.bS').addEventListener('click', () => { t.soloed = !t.soloed; applyAllGains(); renderAll(); });
+    row.querySelector('.bX').addEventListener('click', () => {
+      if(!confirm('Supprimer la piste « ' + t.name + ' » ?')) return;
+      if(selectedClip && t.clips.includes(selectedClip)) selectedClip = null;
+      tracks = tracks.filter(x => x !== t);
+      applyAllGains(); renderAll();
+    });
+    const lane = row.querySelector('.lane');
+    wireLane(lane, t);
+    root.appendChild(row);
+  }
+  drawAll();
+  updateInspector();
+}
+
+/* ---------- Interactions timeline ---------- */
+function clipAt(t, time){
+  return t.clips.find(c => time >= c.start && time < c.start + c.duration) || null;
+}
+function laneTime(e, lane){
+  const r = lane.getBoundingClientRect();
+  return Math.max(0, (e.clientX - r.left) / pxPerSec);
+}
+
+function wireLane(lane, t){
+  lane.addEventListener('mousedown', e => {
+    if(e.button !== 0) return;
+    const time = laneTime(e, lane);
+    const clip = clipAt(t, time);
+    if(clip){
+      selectedClip = clip;
+      const grab = time - clip.start;
+      const move = ev => {
+        clip.start = Math.max(0, laneTime(ev, lane) - grab);
+        drawAll(); updateInspector();
+      };
+      const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    }else{
+      selectedClip = null;
+      seekTo(time);
+    }
+    renderAll();
+  });
+}
+
+function seekTo(time){
+  playhead = Math.max(0, time);
+  if(playing){ pause(); play(); } else updatePlayhead();
+}
+
+/* ---------- Édition ---------- */
+function splitSelected(){
+  const c = selectedClip;
+  if(!c) return alert('Sélectionnez d\u2019abord un bloc (cliquez dessus).');
+  const local = playhead - c.start;
+  if(local <= 0.01 || local >= c.duration - 0.01) return alert('Placez la tête de lecture À L\u2019INTÉRIEUR du bloc sélectionné.');
+  const right = { id: nid('c'), name: c.name, buffer: c.buffer,
+    start: c.start + local, offset: c.offset + local, duration: c.duration - local };
+  c.duration = local;
+  trackOf(c).clips.push(right);
+  selectedClip = right;
+  renderAll();
+}
+function deleteSelected(){
+  if(!selectedClip) return;
+  const t = trackOf(selectedClip);
+  t.clips = t.clips.filter(c => c !== selectedClip);
+  selectedClip = null;
+  renderAll();
+}
+
+function updateInspector(){
+  const p = $('#inspector');
+  if(!selectedClip){ p.style.display = 'none'; return; }
+  p.style.display = 'block';
+  $('#iName').value = selectedClip.name;
+  $('#iStart').value = selectedClip.start.toFixed(2);
+  $('#iOffset').value = selectedClip.offset.toFixed(2);
+  $('#iDur').value = selectedClip.duration.toFixed(2);
+}
+function inspectorApply(){
+  if(!selectedClip) return;
+  selectedClip.name = $('#iName').value || selectedClip.name;
+  selectedClip.start = Math.max(0, +$('#iStart').value || 0);
+  selectedClip.offset = Math.max(0, +$('#iOffset').value || 0);
+  selectedClip.duration = Math.max(0.01, +$('#iDur').value || 0.01);
+  drawAll();
+}
+
+/* ---------- Export WAV ---------- */
+function audioBufferToWav(buf){
+  const nCh = buf.numberOfChannels, sr = buf.sampleRate, len = buf.length;
+  const bytes = 44 + len * nCh * 2;
+  const ab = new ArrayBuffer(bytes);
+  const v = new DataView(ab);
+  const ws = (o, s) => { for(let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  ws(0, 'RIFF'); v.setUint32(4, bytes - 8, true); ws(8, 'WAVE');
+  ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+  v.setUint16(22, nCh, true); v.setUint32(24, sr, true);
+  v.setUint32(28, sr * nCh * 2, true); v.setUint16(32, nCh * 2, true); v.setUint16(34, 16, true);
+  ws(36, 'data'); v.setUint32(40, len * nCh * 2, true);
+  const ch = [];
+  for(let c = 0; c < nCh; c++) ch.push(buf.getChannelData(c));
+  let o = 44;
+  for(let i = 0; i < len; i++){
+    for(let c = 0; c < nCh; c++){
+      const s = Math.max(-1, Math.min(1, ch[c][i]));
+      v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      o += 2;
+    }
+  }
+  return new Blob([ab], { type: 'audio/wav' });
+}
+
+async function exportMix(){
+  const end = timelineEnd();
+  if(!tracks.some(t => t.clips.length)) return alert('Rien à exporter : ajoutez d\u2019abord des fichiers.');
+  pause();
+  const sr = 44100;
+  const off = new OfflineAudioContext(2, Math.ceil((end + 0.5) * sr), sr);
+  const m = off.createGain(); m.connect(off.destination);
+  const solo = anySolo();
+  for(const t of tracks){
+    if(t.muted || (solo && !t.soloed)) continue;
+    const g = off.createGain(); g.gain.value = t.volume;
+    const p = off.createStereoPanner(); p.pan.value = t.panVal;
+    g.connect(p); p.connect(m);
+    for(const c of t.clips){
+      const s = off.createBufferSource();
+      s.buffer = c.buffer;
+      s.connect(g);
+      s.start(c.start, c.offset, c.duration);
+    }
+  }
+  const rendered = await off.startRendering();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(audioBufferToWav(rendered));
+  a.download = 'mix.wav';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/* ---------- Événements globaux ---------- */
+$('#bAdd').addEventListener('click', () => $('#fileInput').click());
+$('#fileInput').addEventListener('change', e => { addFiles([...e.target.files]); e.target.value = ''; });
+$('#bPlay').addEventListener('click', () => playing ? pause() : play());
+$('#bStop').addEventListener('click', stopAll);
+$('#bZoomIn').addEventListener('click', () => { pxPerSec = Math.min(600, pxPerSec * 1.3); drawAll(); });
+$('#bZoomOut').addEventListener('click', () => { pxPerSec = Math.max(10, pxPerSec / 1.3); drawAll(); });
+$('#bExport').addEventListener('click', exportMix);
+
+$('#rulerCv').addEventListener('mousedown', e => {
+  const r = e.target.getBoundingClientRect();
+  selectedClip = null;
+  seekTo(Math.max(0, (e.clientX - r.left) / pxPerSec));
+  renderAll();
+});
+
+$('#iSplit').addEventListener('click', splitSelected);
+$('#iDel').addEventListener('click', deleteSelected);
+['iName', 'iStart', 'iOffset', 'iDur'].forEach(id =>
+  $('#' + id).addEventListener('input', inspectorApply));
+
+document.addEventListener('keydown', e => {
+  if(/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if(e.code === 'Space'){ e.preventDefault(); playing ? pause() : play(); }
+  else if(e.key === 's' || e.key === 'S') splitSelected();
+  else if(e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
+});
+
+const wrap = $('#wrap');
+['dragover', 'drop'].forEach(ev => wrap.addEventListener(ev, e => e.preventDefault()));
+wrap.addEventListener('dragover', () => document.querySelectorAll('.lane').forEach(l => l.classList.add('drop')));
+wrap.addEventListener('dragleave', () => document.querySelectorAll('.lane').forEach(l => l.classList.remove('drop')));
+wrap.addEventListener('drop', e => {
+  document.querySelectorAll('.lane').forEach(l => l.classList.remove('drop'));
+  addFiles([...e.dataTransfer.files]);
+});
+
+window.addEventListener('resize', drawAll);
+renderAll();
+</script>
+</body>
+</html>
